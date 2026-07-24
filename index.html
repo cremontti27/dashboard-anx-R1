@@ -9,6 +9,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-storage-compat.js"></script>
 
     <!-- Fontes -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -574,6 +576,34 @@ input[type="file"] {
             <input type="file" id="fileInput" accept=".xlsx,.xls">
         </div>
 
+        <!-- Sincronização Online -->
+        <div style="background: rgba(255,255,255,0.98); border-radius: 16px; padding: 20px 26px; margin-bottom: 24px; box-shadow: 0 6px 20px rgba(0,0,0,0.07); border: 1px solid #e7ecf1;">
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px;">
+                <div style="display:flex; align-items:center; gap:12px;">
+                    <span id="syncDot" style="width:10px;height:10px;border-radius:50%;background:#cbd5e0;flex-shrink:0;"></span>
+                    <div>
+                        <div style="font-size:14px;font-weight:700;color:#1a202c;">Sincronização Online</div>
+                        <div id="syncStatusText" style="font-size:12.5px;color:#a0aec0;font-weight:500;">Não configurado — os dados ficam só neste dispositivo</div>
+                    </div>
+                </div>
+                <div style="display:flex; gap:10px;">
+                    <button onclick="toggleSyncConfig()" style="padding:9px 18px;background:#f1f5f9;color:#64748b;border:2px solid #e2e8f0;border-radius:9px;font-weight:700;cursor:pointer;font-size:12.5px;">Configurar</button>
+                    <button id="syncNowBtn" onclick="verificarAtualizacaoNuvem(true)" style="padding:9px 18px;background:linear-gradient(135deg,#006847,#00a854);color:white;border:none;border-radius:9px;font-weight:700;cursor:pointer;font-size:12.5px;">Sincronizar agora</button>
+                </div>
+            </div>
+            <div id="syncConfigPanel" style="display:none; margin-top:18px; padding-top:18px; border-top:1px solid #e7ecf1;">
+                <p style="font-size:12.5px;color:#718096;margin-bottom:10px;line-height:1.6;">
+                    Cole aqui o objeto <strong>firebaseConfig</strong> de um projeto Firebase gratuito (Storage ativado).
+                    Isso conecta este dashboard a um mesmo "espaço" de dados acessível de qualquer aparelho.
+                </p>
+                <textarea id="syncConfigInput" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","storageBucket":"...","messagingSenderId":"...","appId":"..."}' style="width:100%;min-height:90px;padding:12px;border-radius:10px;border:2px solid #e2e8f0;font-size:12.5px;font-family:monospace;resize:vertical;"></textarea>
+                <div style="display:flex; gap:10px; margin-top:10px;">
+                    <button onclick="salvarConfigSync()" style="padding:10px 20px;background:linear-gradient(135deg,#006847,#00a854);color:white;border:none;border-radius:9px;font-weight:700;cursor:pointer;font-size:13px;">Salvar e Conectar</button>
+                    <button onclick="removerConfigSync()" style="padding:10px 20px;background:#fce9e9;color:#c53030;border:none;border-radius:9px;font-weight:700;cursor:pointer;font-size:13px;">Desconectar</button>
+                </div>
+            </div>
+        </div>
+
         <div id="loadingIndicator" class="loading hidden">
             <div class="spinner"></div>
             <div class="loading-text">Processando seus dados...</div>
@@ -764,42 +794,11 @@ function processFile(file) {
 
     const reader = new FileReader();
     reader.onload = function(e) {
-        try {
-            const data = new Uint8Array(e.target.result);
-            const workbook = XLSX.read(data, {type: 'array'});
-
-            console.log('Abas encontradas:', workbook.SheetNames);
-
-            // Suporta dois formatos de exportação do Kobo:
-            //  - Formato NOVO (atual): abas "Individuos" + "Ativacao"
-            //  - Formato ANTIGO: abas "Individuos" + "Dias_F1" + "Dias_F4"
-            const temIndividuos = workbook.SheetNames.includes('Individuos');
-            const temAtivacao   = workbook.SheetNames.includes('Ativacao');
-            const temFormatoAntigo = workbook.SheetNames.includes('Dias_F1') && workbook.SheetNames.includes('Dias_F4');
-
-            if (!temIndividuos || (!temAtivacao && !temFormatoAntigo)) {
-                const faltando = [];
-                if (!temIndividuos) faltando.push('Individuos');
-                if (!temAtivacao && !temFormatoAntigo) faltando.push('Ativacao (ou Dias_F1 + Dias_F4)');
-                throw new Error(`Abas não encontradas: ${faltando.join(', ')}. Abas disponíveis no arquivo: ${workbook.SheetNames.join(', ')}`);
-            }
-
-            // Salvar workbook globalmente para reprocessamento
-            workbookGlobal = workbook;
-
-            const processedData = extractData(workbook);
-            renderDashboard(processedData);
-
-            document.getElementById('loadingIndicator').classList.add('hidden');
-            document.getElementById('dashboard').classList.remove('hidden');
-            document.getElementById('statusBadge').textContent = 'Dados carregados';
-            document.getElementById('statusBadge').style.background = 'linear-gradient(135deg, #48bb78 0%, #38a169 100%)';
-        } catch (error) {
-            console.error('Erro ao processar arquivo:', error);
-            showError('Erro ao processar o arquivo: ' + error.message);
-            document.getElementById('loadingIndicator').classList.add('hidden');
-            document.getElementById('statusBadge').textContent = 'Erro';
-            document.getElementById('statusBadge').style.background = 'linear-gradient(135deg, #f56565 0%, #e53e3e 100%)';
+        const uint8 = new Uint8Array(e.target.result);
+        const ok = processWorkbookBytes(uint8);
+        if (ok) {
+            // Envia para a nuvem (se configurado) para sincronizar com outros dispositivos
+            enviarParaNuvem(file);
         }
     };
     reader.onerror = function() {
@@ -808,6 +807,182 @@ function processFile(file) {
     };
     reader.readAsArrayBuffer(file);
 }
+
+// Processa os bytes de um workbook (vindo de upload manual OU baixado da nuvem).
+// Retorna true em caso de sucesso.
+function processWorkbookBytes(uint8) {
+    try {
+        const workbook = XLSX.read(uint8, {type: 'array'});
+
+        console.log('Abas encontradas:', workbook.SheetNames);
+
+        // Suporta dois formatos de exportação do Kobo:
+        //  - Formato NOVO (atual): abas "Individuos" + "Ativacao"
+        //  - Formato ANTIGO: abas "Individuos" + "Dias_F1" + "Dias_F4"
+        const temIndividuos = workbook.SheetNames.includes('Individuos');
+        const temAtivacao   = workbook.SheetNames.includes('Ativacao');
+        const temFormatoAntigo = workbook.SheetNames.includes('Dias_F1') && workbook.SheetNames.includes('Dias_F4');
+
+        if (!temIndividuos || (!temAtivacao && !temFormatoAntigo)) {
+            const faltando = [];
+            if (!temIndividuos) faltando.push('Individuos');
+            if (!temAtivacao && !temFormatoAntigo) faltando.push('Ativacao (ou Dias_F1 + Dias_F4)');
+            throw new Error(`Abas não encontradas: ${faltando.join(', ')}. Abas disponíveis no arquivo: ${workbook.SheetNames.join(', ')}`);
+        }
+
+        // Salvar workbook globalmente para reprocessamento
+        workbookGlobal = workbook;
+
+        const processedData = extractData(workbook);
+        renderDashboard(processedData);
+
+        document.getElementById('loadingIndicator').classList.add('hidden');
+        document.getElementById('dashboard').classList.remove('hidden');
+        document.getElementById('statusBadge').textContent = 'Dados carregados';
+        document.getElementById('statusBadge').style.background = 'linear-gradient(135deg, #48bb78 0%, #38a169 100%)';
+        return true;
+    } catch (error) {
+        console.error('Erro ao processar arquivo:', error);
+        showError('Erro ao processar o arquivo: ' + error.message);
+        document.getElementById('loadingIndicator').classList.add('hidden');
+        document.getElementById('statusBadge').textContent = 'Erro';
+        document.getElementById('statusBadge').style.background = 'linear-gradient(135deg, #f56565 0%, #e53e3e 100%)';
+        return false;
+    }
+}
+
+// =============================================
+// Sincronização Online (Firebase Storage)
+// =============================================
+let firebaseApp = null;
+let syncStorageRef = null;
+let syncPollHandle = null;
+let syncUltimaAtualizacao = null;
+let syncEmAndamento = false;
+
+function toggleSyncConfig() {
+    const panel = document.getElementById('syncConfigPanel');
+    const jaConfigurado = !!localStorage.getItem('firebaseConfig');
+    if (jaConfigurado && document.getElementById('syncConfigInput').value === '') {
+        document.getElementById('syncConfigInput').value = localStorage.getItem('firebaseConfig');
+    }
+    panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+}
+
+function atualizarStatusSync(estado, detalhe) {
+    const dot = document.getElementById('syncDot');
+    const texto = document.getElementById('syncStatusText');
+    const cores = {
+        offline: '#cbd5e0',
+        conectando: '#f6ad55',
+        sincronizado: '#48bb78',
+        erro: '#f56565'
+    };
+    dot.style.background = cores[estado] || cores.offline;
+    texto.textContent = detalhe;
+}
+
+function salvarConfigSync() {
+    const raw = document.getElementById('syncConfigInput').value.trim();
+    if (!raw) {
+        alert('Cole a configuração do Firebase (firebaseConfig) antes de salvar.');
+        return;
+    }
+    try {
+        const config = JSON.parse(raw);
+        localStorage.setItem('firebaseConfig', JSON.stringify(config));
+        document.getElementById('syncConfigPanel').style.display = 'none';
+        conectarFirebase(config);
+    } catch (err) {
+        alert('Configuração inválida. Cole o objeto firebaseConfig completo, em formato JSON.');
+    }
+}
+
+function removerConfigSync() {
+    localStorage.removeItem('firebaseConfig');
+    if (syncPollHandle) clearInterval(syncPollHandle);
+    syncPollHandle = null;
+    firebaseApp = null;
+    syncStorageRef = null;
+    document.getElementById('syncConfigInput').value = '';
+    atualizarStatusSync('offline', 'Não configurado — os dados ficam só neste dispositivo');
+}
+
+function conectarFirebase(config) {
+    try {
+        atualizarStatusSync('conectando', 'Conectando à nuvem...');
+        if (!firebaseApp) {
+            firebaseApp = firebase.initializeApp(config);
+        }
+        syncStorageRef = firebase.storage().ref('pernoite-dashboard/latest.xlsx');
+
+        // Primeira verificação imediata + início do monitoramento periódico
+        verificarAtualizacaoNuvem(true);
+        if (syncPollHandle) clearInterval(syncPollHandle);
+        syncPollHandle = setInterval(() => verificarAtualizacaoNuvem(false), 20000);
+    } catch (err) {
+        console.error('Erro ao conectar ao Firebase:', err);
+        atualizarStatusSync('erro', 'Erro na configuração — verifique os dados do Firebase');
+    }
+}
+
+// Envia o arquivo recém-processado para a nuvem, para que outros dispositivos recebam a atualização.
+function enviarParaNuvem(file) {
+    if (!syncStorageRef || syncEmAndamento) return;
+    syncEmAndamento = true;
+    atualizarStatusSync('conectando', 'Enviando atualização para a nuvem...');
+    syncStorageRef.put(file).then(() => syncStorageRef.getMetadata()).then(meta => {
+        syncUltimaAtualizacao = meta.updated;
+        syncEmAndamento = false;
+        atualizarStatusSync('sincronizado', `Sincronizado — enviado às ${new Date(meta.updated).toLocaleTimeString('pt-BR')}`);
+    }).catch(err => {
+        console.error('Erro ao enviar para a nuvem:', err);
+        syncEmAndamento = false;
+        atualizarStatusSync('erro', 'Falha ao enviar para a nuvem');
+    });
+}
+
+// Verifica se há uma versão mais nova na nuvem e, se houver, baixa e recarrega o dashboard.
+function verificarAtualizacaoNuvem(forcarRecarregar) {
+    if (!syncStorageRef || syncEmAndamento) return;
+    syncEmAndamento = true;
+
+    syncStorageRef.getMetadata().then(meta => {
+        const mudou = meta.updated !== syncUltimaAtualizacao;
+        if (!mudou && !forcarRecarregar) {
+            syncEmAndamento = false;
+            atualizarStatusSync('sincronizado', `Sincronizado — atualizado às ${new Date(meta.updated).toLocaleTimeString('pt-BR')}`);
+            return;
+        }
+        return syncStorageRef.getDownloadURL().then(url => fetch(url)).then(r => r.arrayBuffer()).then(buf => {
+            syncUltimaAtualizacao = meta.updated;
+            processWorkbookBytes(new Uint8Array(buf));
+            syncEmAndamento = false;
+            atualizarStatusSync('sincronizado', `Sincronizado — atualizado às ${new Date(meta.updated).toLocaleTimeString('pt-BR')}`);
+        });
+    }).catch(err => {
+        syncEmAndamento = false;
+        // Ainda não existe nenhum arquivo salvo na nuvem
+        if (err.code === 'storage/object-not-found') {
+            atualizarStatusSync('conectando', 'Conectado — aguardando o primeiro envio de dados');
+        } else {
+            console.error('Erro ao verificar atualização na nuvem:', err);
+            atualizarStatusSync('erro', 'Erro ao verificar a nuvem');
+        }
+    });
+}
+
+// Ao carregar a página, reconecta automaticamente se já houver configuração salva neste dispositivo
+(function inicializarSyncAutomatico() {
+    const salvo = localStorage.getItem('firebaseConfig');
+    if (!salvo) return;
+    try {
+        const config = JSON.parse(salvo);
+        conectarFirebase(config);
+    } catch (err) {
+        console.error('Configuração de sincronização salva é inválida:', err);
+    }
+})();
 
 function normalizarNumero(valor) {
     if (valor === null || valor === undefined || valor === '') return 0;
@@ -1066,6 +1241,21 @@ function extractData(workbook) {
         baseAtiva.has(reg._index)
     );
 
+    // "No Período": TODAS as famílias/indivíduos que tiveram QUALQUER entrada dentro do
+    // período filtrado (ou de todo o histórico, se não houver filtro) — sem aplicar a
+    // regra de "gap < 5 dias". Usado em todos os cards/gráficos, EXCETO o card "Base Ativa"
+    // (que precisa da noção de "ativo agora") e o card "Tendência de Ocupação Mensal",
+    // que ignora completamente o filtro de período.
+    const familiasNoPeriodo = new Set(Object.keys(entradasPorPessoa).map(id => parseInt(id)));
+
+    const individuosNoPeriodo = individuosSheet.filter(ind =>
+        familiasNoPeriodo.has(ind._parent_index)
+    );
+
+    const registrosNoPeriodo = mainSheet.filter(reg =>
+        familiasNoPeriodo.has(reg._index)
+    );
+
     // Criar mapa: _parent_index → quantidade de pessoas
     const pessoasPorFamilia = {};
     individuosSheet.forEach(ind => {
@@ -1120,7 +1310,7 @@ function extractData(workbook) {
     });
 
     const nacionalidadeData = {};
-    individuosAtivos.forEach(ind => {
+    individuosNoPeriodo.forEach(ind => {
         const nac = ind._nacionalidadeResolvida || 'Não informado';
         nacionalidadeData[nac] = (nacionalidadeData[nac] || 0) + 1;
     });
@@ -1151,7 +1341,8 @@ function extractData(workbook) {
         tempoPermanencia[faixa] = (tempoPermanencia[faixa] || 0) + 1;
     });
 
-    // Evolução da base ativa (6 meses)
+    // Evolução mensal de atendimentos (6 meses) — conta quem teve QUALQUER entrada em cada mês
+    // (dentro do período filtrado), sem aplicar a regra de "gap < 5 dias".
     const evolucaoMensal = {};
     for (let i = 5; i >= 0; i--) {
         const mes = new Date(dataReferencia.getFullYear(), dataReferencia.getMonth() - i, 1);
@@ -1160,27 +1351,14 @@ function extractData(workbook) {
     }
 
     Object.keys(evolucaoMensal).forEach(mesKey => {
-        const [ano, mes] = mesKey.split('-').map(Number);
-        const fimMesLocal = new Date(ano, mes, 0);
-        fimMesLocal.setHours(0, 0, 0, 0);
-
-        const limite5DiasMes = new Date(fimMesLocal.getTime() - (DIAS_BASE_ATIVA * 24*60*60*1000));
-
-        let ativosMes = 0;
+        let pessoasMes = 0;
         Object.keys(entradasPorPessoa).forEach(pessoaId => {
             const entradas = entradasPorPessoa[pessoaId];
-            if (entradas.length === 0) return;
-
-            const ultimaEntradaMes = new Date(Math.max(...entradas
-                .filter(e => e.data <= fimMesLocal)
-                .map(e => e.data.getTime())));
-
-            if (ultimaEntradaMes >= limite5DiasMes && ultimaEntradaMes <= fimMesLocal) {
-                ativosMes++;
-            }
+            const teveEntradaNoMes = entradas.some(e => e.data.toISOString().slice(0, 7) === mesKey);
+            if (teveEntradaNoMes) pessoasMes++;
         });
 
-        evolucaoMensal[mesKey] = ativosMes;
+        evolucaoMensal[mesKey] = pessoasMes;
     });
 
     // ── Tendência de Ocupação Mensal (base COMPLETA, ignora o filtro de período) ──
@@ -1229,14 +1407,14 @@ function extractData(workbook) {
         tendenciaMensalCompleta[mesKey] += entradasPorDiaCompleta[diaKey].pessoas;
     });
 
-    // Crianças ativas (0-17 anos)
-    const criancasAtivas = individuosAtivos.filter(ind => {
+    // Crianças no período (0-17 anos) — conta todo mundo que passou no período filtrado
+    const criancasAtivas = individuosNoPeriodo.filter(ind => {
         const idade = ind.idade_anos || 0;
         return idade >= 0 && idade <= 17;
     }).length;
 
-    // ── Idosos (60+) ──
-    const idososAtivos = individuosAtivos.filter(ind => (ind.idade_anos || 0) >= 60);
+    // ── Idosos (60+) no período ──
+    const idososAtivos = individuosNoPeriodo.filter(ind => (ind.idade_anos || 0) >= 60);
     const totalIdosos = idososAtivos.length;
     const idososMasc = idososAtivos.filter(ind => ind.Sexo === 'Masculino').length;
     const idososFem  = idososAtivos.filter(ind => ind.Sexo === 'Feminino').length;
@@ -1255,10 +1433,10 @@ function extractData(workbook) {
         else idososFaixas['80+']++;
     });
 
-    // ── PCD: usa a coluna de prioridade "Tipo de prioridade/PCD" (1/0) quando disponível,
+    // ── PCD no período: usa a coluna de prioridade "Tipo de prioridade/PCD" (1/0) quando disponível,
     // e também busca a palavra "PCD" no campo de Comentários (com limite de palavra, evitando falsos positivos) ──
     const idsPCDAtivos = new Set(
-        registrosAtivos
+        registrosNoPeriodo
             .filter(r => {
                 const flagPCD = r['Tipo de prioridade/PCD'];
                 const temFlag = flagPCD === 1 || flagPCD === '1' || flagPCD === true;
@@ -1268,7 +1446,7 @@ function extractData(workbook) {
             })
             .map(r => r._index)
     );
-    const individuosPCDAtivos = individuosAtivos.filter(ind => idsPCDAtivos.has(ind._parent_index));
+    const individuosPCDAtivos = individuosNoPeriodo.filter(ind => idsPCDAtivos.has(ind._parent_index));
     const totalPCDAtivos = individuosPCDAtivos.length;
     const pcdIdosos = individuosPCDAtivos.filter(ind => (ind.idade_anos || 0) >= 60).length;
     const pcdMasc = individuosPCDAtivos.filter(ind => ind.Sexo === 'Masculino').length;
@@ -1278,7 +1456,7 @@ function extractData(workbook) {
         dataReferencia,
         totalHistorico: individuosSheet.length,
         baseAtiva: individuosAtivos.length,
-        baseFamilias: baseAtiva.size,
+        baseFamilias: familiasNoPeriodo.size,
         refDay: pessoasDiaReferencia,
         ativosNoMes: ativosNoMes.size,
         entradasNoMes: entradasNoMes.size,
@@ -1286,6 +1464,8 @@ function extractData(workbook) {
         media10Dias: Math.round(media10Dias),
         individuosAtivos,
         registrosAtivos,
+        individuosNoPeriodo,
+        registrosNoPeriodo,
         mainSheet,
         utilizacaoEspaco,
         todasEntradas,
@@ -1453,15 +1633,15 @@ function renderStats(data) {
             detail: `Não ficaram ${DIAS_BASE_ATIVA} dias completos sem vir`,
         },
         {
-            label: 'Famílias Ativas',
+            label: 'Famílias',
             value: data.baseFamilias.toLocaleString('pt-BR'),
-            detail: 'Núcleos familiares atendidos',
+            detail: 'Núcleos familiares atendidos no período',
         },
         {
-            label: 'Crianças Ativas',
+            label: 'Crianças',
             value: data.criancasAtivas.toLocaleString('pt-BR'),
-            detail: 'Crianças e adolescentes (0-17 anos)',
-            trend: { text: `${(data.criancasAtivas / data.baseAtiva * 100).toFixed(1)}% da base`, class: 'warning' }
+            detail: 'Crianças e adolescentes (0-17 anos) no período',
+            trend: { text: `${(data.criancasAtivas / data.individuosNoPeriodo.length * 100).toFixed(1)}% do período`, class: 'warning' }
         },
         {
             label: 'Média Diária',
@@ -1480,16 +1660,16 @@ function renderStats(data) {
             detail: `${(data.utilizacaoEspaco['Alimentação'] || 0).toLocaleString('pt-BR')} entradas registradas no período`,
         },
         {
-            label: 'Idosos Ativos (60+)',
+            label: 'Idosos (60+)',
             value: data.totalIdosos.toLocaleString('pt-BR'),
             detail: `♂ ${data.idososMasc} masc · ♀ ${data.idososFem} fem`,
-            trend: { text: `${(data.totalIdosos / data.baseAtiva * 100).toFixed(1)}% da base`, class: 'warning' }
+            trend: { text: `${(data.totalIdosos / data.individuosNoPeriodo.length * 100).toFixed(1)}% do período`, class: 'warning' }
         },
         {
-            label: 'PCD Ativos',
+            label: 'PCD',
             value: data.totalPCDAtivos.toLocaleString('pt-BR'),
             detail: `♂ ${data.pcdMasc} masc · ♀ ${data.pcdFem} fem · ${data.pcdIdosos} idosos`,
-            trend: { text: `${(data.totalPCDAtivos / data.baseAtiva * 100).toFixed(1)}% da base`, class: 'warning' }
+            trend: { text: `${(data.totalPCDAtivos / data.individuosNoPeriodo.length * 100).toFixed(1)}% do período`, class: 'warning' }
         }
     ];
 
@@ -1506,7 +1686,7 @@ function renderStats(data) {
 function renderCharts(data) {
     const chartsGrid = document.getElementById('chartsGrid');
 
-    const sexoData = data.individuosAtivos.reduce((acc, ind) => {
+    const sexoData = data.individuosNoPeriodo.reduce((acc, ind) => {
         acc[ind.Sexo] = (acc[ind.Sexo] || 0) + 1;
         return acc;
     }, {});
@@ -1514,7 +1694,7 @@ function renderCharts(data) {
     const faixasEtarias = {
         '0-12': 0, '13-17': 0, '18-30': 0, '31-45': 0, '46-60': 0, '60+': 0
     };
-    data.individuosAtivos.forEach(ind => {
+    data.individuosNoPeriodo.forEach(ind => {
         const idade = ind.idade_anos;
         if (idade <= 12) faixasEtarias['0-12']++;
         else if (idade <= 17) faixasEtarias['13-17']++;
@@ -1524,13 +1704,13 @@ function renderCharts(data) {
         else faixasEtarias['60+']++;
     });
 
-    // Perfis: conta INDIVÍDUOS (não famílias) — mapeia cada família ativa ao seu Perfil,
+    // Perfis: conta INDIVÍDUOS (não famílias) — mapeia cada família ao seu Perfil,
     // depois soma quantos indivíduos pertencem a cada perfil.
     const perfilPorFamilia = {};
-    data.registrosAtivos.forEach(reg => {
+    data.registrosNoPeriodo.forEach(reg => {
         perfilPorFamilia[reg._index] = reg.Perfil || 'Não especificado';
     });
-    const perfisData = data.individuosAtivos.reduce((acc, ind) => {
+    const perfisData = data.individuosNoPeriodo.reduce((acc, ind) => {
         const perfil = perfilPorFamilia[ind._parent_index] || 'Não especificado';
         acc[perfil] = (acc[perfil] || 0) + 1;
         return acc;
@@ -1547,7 +1727,7 @@ function renderCharts(data) {
             <h3>Distribuição por Sexo</h3>
             <div class="chart-container"><canvas id="sexoChart"></canvas></div>
         </div>
-        <div class="chart-card">
+        <div class="chart-card" style="grid-column: 1 / -1;">
             <h3>Distribuição por Faixa Etária</h3>
             <div class="chart-container"><canvas id="idadeChart"></canvas></div>
         </div>
@@ -1564,7 +1744,7 @@ function renderCharts(data) {
             <div class="chart-container"><canvas id="permanenciaChart"></canvas></div>
         </div>
         <div class="chart-card">
-            <h3>Evolução da Base Ativa (6 meses)</h3>
+            <h3>Evolução Mensal de Atendimentos (6 meses)</h3>
             <div class="chart-container"><canvas id="evolucaoChart"></canvas></div>
         </div>
         <div class="chart-card">
@@ -1658,10 +1838,10 @@ function renderCharts(data) {
                 datalabels: {
                     anchor: 'end', align: 'top',
                     color: '#1a202c',
-                    font: { weight: 'bold', size: 14 },
+                    font: { weight: 'bold', size: 13 },
                     formatter: (value) => {
                         const pct = totalFaixas > 0 ? (value / totalFaixas * 100).toFixed(1) : 0;
-                        return `${pct}%  (${value.toLocaleString('pt-BR')})`;
+                        return `${pct}%\n(${value.toLocaleString('pt-BR')})`;
                     }
                 }
             },
@@ -1840,7 +2020,7 @@ function renderCharts(data) {
         data: {
             labels: mesesLabels,
             datasets: [{
-                label: 'Base Ativa',
+                label: 'Pessoas atendidas',
                 data: valoresEvolucao,
                 borderColor: '#FFD700',
                 backgroundColor: 'rgba(255, 215, 0, 0.1)',
@@ -1968,7 +2148,7 @@ function calculateRanking(data) {
         entradasPorPessoa[pessoaId].push(entrada);
     });
 
-    data.individuosAtivos.forEach(individuo => {
+    data.individuosNoPeriodo.forEach(individuo => {
         const pessoaId = individuo._parent_index;
         const entradas = entradasPorPessoa[pessoaId] || [];
 
