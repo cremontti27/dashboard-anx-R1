@@ -1723,11 +1723,7 @@ function renderCharts(data) {
         .slice(0, 8);
 
     chartsGrid.innerHTML = `
-        <div class="chart-card">
-            <h3>Distribuição por Sexo</h3>
-            <div class="chart-container"><canvas id="sexoChart"></canvas></div>
-        </div>
-        <div class="chart-card">
+        <div class="chart-card" style="grid-column: 1 / -1;">
             <h3>Perfis</h3>
             <div class="chart-container"><canvas id="perfisChart"></canvas></div>
         </div>
@@ -1735,9 +1731,13 @@ function renderCharts(data) {
             <h3>Distribuição por Faixa Etária</h3>
             <div class="chart-container"><canvas id="idadeChart"></canvas></div>
         </div>
-        <div class="chart-card">
+        <div class="chart-card" style="grid-column: 1 / -1;">
             <h3>Distribuição por Nacionalidade</h3>
             <div class="chart-container"><canvas id="nacionalidadeChart"></canvas></div>
+        </div>
+        <div class="chart-card">
+            <h3>Distribuição por Sexo</h3>
+            <div class="chart-container"><canvas id="sexoChart"></canvas></div>
         </div>
         <div class="chart-card">
             <h3>Tempo de Permanência</h3>
