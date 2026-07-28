@@ -1715,17 +1715,16 @@ function renderCharts(data) {
         acc[perfil] = (acc[perfil] || 0) + 1;
         return acc;
     }, {});
-    const topPerfis = Object.entries(perfisData).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const topPerfis = Object.entries(perfisData).sort((a, b) => b[1] - a[1]);
     const totalPerfis = Object.values(perfisData).reduce((a, b) => a + b, 0);
 
     const topNacionalidades = Object.entries(data.nacionalidadeData)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 8);
+        .sort((a, b) => b[1] - a[1]);
 
     chartsGrid.innerHTML = `
         <div class="chart-card" style="grid-column: 1 / -1;">
             <h3>Perfis</h3>
-            <div class="chart-container"><canvas id="perfisChart"></canvas></div>
+            <div class="chart-container" id="perfisContainer"><canvas id="perfisChart"></canvas></div>
         </div>
         <div class="chart-card" style="grid-column: 1 / -1;">
             <h3>Distribuição por Faixa Etária</h3>
@@ -1733,7 +1732,7 @@ function renderCharts(data) {
         </div>
         <div class="chart-card" style="grid-column: 1 / -1;">
             <h3>Distribuição por Nacionalidade</h3>
-            <div class="chart-container"><canvas id="nacionalidadeChart"></canvas></div>
+            <div class="chart-container" id="nacionalidadeContainer"><canvas id="nacionalidadeChart"></canvas></div>
         </div>
         <div class="chart-card">
             <h3>Distribuição por Sexo</h3>
@@ -1858,6 +1857,8 @@ function renderCharts(data) {
         return '#00704a';
     });
 
+    document.getElementById('nacionalidadeContainer').style.height = `${Math.max(330, topNacionalidades.length * 42)}px`;
+
     charts.nacionalidade = new Chart(document.getElementById('nacionalidadeChart'), {
         type: 'bar',
         data: {
@@ -1885,6 +1886,8 @@ function renderCharts(data) {
             }
         }
     });
+
+    document.getElementById('perfisContainer').style.height = `${Math.max(330, topPerfis.length * 42)}px`;
 
     charts.perfis = new Chart(document.getElementById('perfisChart'), {
         type: 'bar',
