@@ -1044,6 +1044,21 @@ function extractData(workbook) {
         idade_anos: normalizarNumero(ind.idade_anos)
     }));
 
+    // ── Data de Registro (cadastro) — usada para métricas de "1ª vez" ──
+    // Esta é a data em que o NÚCLEO FAMILIAR foi cadastrado pela primeira vez no Kobo
+    // (coluna "Data de registro" na aba principal), e é diferente da data de "Entrada"
+    // (aba Ativacao/Dias_F1/Dias_F4), que é a data de check-in/pernoite/alimentação.
+    // O relatório qualitativo mensal usa "Data de registro" para contar "pessoas
+    // registradas pela primeira vez" — por isso replicamos essa mesma lógica aqui,
+    // em vez de usar as entradas de Ativação, para que os números batam com o relatório.
+    const dataRegistroPorFamilia = {};
+    mainSheet.forEach(reg => {
+        dataRegistroPorFamilia[reg._index] = parseExcelDate(reg['Data de registro']);
+    });
+    individuosSheet.forEach(ind => {
+        ind._dataRegistro = dataRegistroPorFamilia[ind._parent_index] || null;
+    });
+
     // Formato NOVO: aba única "Ativacao" com coluna "Utilização do espaço" (Pernoite/Alimentação)
     // Formato ANTIGO: abas separadas "Dias_F1" (Pernoite) e "Dias_F4" (Alimentação)
     const temAtivacao = workbook.SheetNames.includes('Ativacao');
@@ -1341,24 +1356,61 @@ function extractData(workbook) {
         tempoPermanencia[faixa] = (tempoPermanencia[faixa] || 0) + 1;
     });
 
-    // Evolução mensal de atendimentos (6 meses) — conta quem teve QUALQUER entrada em cada mês
-    // (dentro do período filtrado), sem aplicar a regra de "gap < 5 dias".
-    const evolucaoMensal = {};
+    // ── Novos Registros por Mês (6 meses) — MESMA METODOLOGIA DO RELATÓRIO QUALITATIVO ──
+    // Conta PESSOAS (indivíduos da aba "Individuos") cujo núcleo familiar foi CADASTRADO
+    // pela primeira vez ("Data de registro") em cada mês — não é sobre check-in/pernoite.
+    // Isso é o que o relatório chama de "pessoas registradas pela primeira vez no Anexo
+    // Rondon 1" (ex.: Gráfico 1 do relatório de junho: mai=411, jun=478).
+    // IMPORTANTE: substitui a lógica antiga que contava "qualquer entrada em Ativação por
+    // família no mês" — essa lógica antiga media reincidência de check-in, um conceito
+    // diferente, e por isso os números não batiam com o relatório.
+    const novosRegistrosMensal = {};
     for (let i = 5; i >= 0; i--) {
         const mes = new Date(dataReferencia.getFullYear(), dataReferencia.getMonth() - i, 1);
         const mesKey = mes.toISOString().slice(0, 7);
-        evolucaoMensal[mesKey] = 0;
+        novosRegistrosMensal[mesKey] = 0;
     }
 
-    Object.keys(evolucaoMensal).forEach(mesKey => {
-        let pessoasMes = 0;
-        Object.keys(entradasPorPessoa).forEach(pessoaId => {
-            const entradas = entradasPorPessoa[pessoaId];
-            const teveEntradaNoMes = entradas.some(e => e.data.toISOString().slice(0, 7) === mesKey);
-            if (teveEntradaNoMes) pessoasMes++;
-        });
+    individuosSheet.forEach(ind => {
+        if (!ind._dataRegistro) return;
+        const mesKey = ind._dataRegistro.toISOString().slice(0, 7);
+        if (novosRegistrosMensal[mesKey] !== undefined) {
+            novosRegistrosMensal[mesKey]++;
+        }
+    });
 
-        evolucaoMensal[mesKey] = pessoasMes;
+    // ── Novos Registros por Nacionalidade e Mês (6 meses) ──
+    // Mesma lógica acima, mas quebrada pelas nacionalidades mais frequentes no período,
+    // para permitir comparar tendências (ex.: aumento de cubanos) como no Gráfico 4 do
+    // relatório qualitativo.
+    const mesesNovosRegistros = Object.keys(novosRegistrosMensal);
+    const contagemNacTotal = {};
+    individuosSheet.forEach(ind => {
+        if (!ind._dataRegistro) return;
+        const mesKey = ind._dataRegistro.toISOString().slice(0, 7);
+        if (!mesesNovosRegistros.includes(mesKey)) return;
+        const nac = ind._nacionalidadeResolvida || 'Não informado';
+        contagemNacTotal[nac] = (contagemNacTotal[nac] || 0) + 1;
+    });
+    const TOP_N_NACIONALIDADES = 5;
+    const topNacionalidadesRegistro = Object.entries(contagemNacTotal)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, TOP_N_NACIONALIDADES)
+        .map(([nac]) => nac);
+
+    const novosRegistrosPorNacionalidadeMes = {};
+    topNacionalidadesRegistro.forEach(nac => {
+        novosRegistrosPorNacionalidadeMes[nac] = {};
+        mesesNovosRegistros.forEach(mesKey => { novosRegistrosPorNacionalidadeMes[nac][mesKey] = 0; });
+    });
+    individuosSheet.forEach(ind => {
+        if (!ind._dataRegistro) return;
+        const mesKey = ind._dataRegistro.toISOString().slice(0, 7);
+        if (!mesesNovosRegistros.includes(mesKey)) return;
+        const nac = ind._nacionalidadeResolvida || 'Não informado';
+        if (novosRegistrosPorNacionalidadeMes[nac]) {
+            novosRegistrosPorNacionalidadeMes[nac][mesKey]++;
+        }
     });
 
     // ── Tendência de Ocupação Mensal (base COMPLETA, ignora o filtro de período) ──
@@ -1474,7 +1526,8 @@ function extractData(workbook) {
         venezuelanosAtivos,
         totalEntradasUtilizacao: Object.values(utilizacaoEspaco).reduce((a, b) => a + b, 0),
         tempoPermanencia,
-        evolucaoMensal,
+        novosRegistrosMensal,
+        novosRegistrosPorNacionalidadeMes,
         tendenciaMensalCompleta,
         criancasAtivas,
         totalIdosos, idososMasc, idososFem, idososNacionalidade, idososFaixas,
@@ -1743,8 +1796,12 @@ function renderCharts(data) {
             <div class="chart-container"><canvas id="permanenciaChart"></canvas></div>
         </div>
         <div class="chart-card">
-            <h3>Evolução Mensal de Atendimentos (6 meses)</h3>
+            <h3>Novos Registros por Mês (6 meses)</h3>
             <div class="chart-container"><canvas id="evolucaoChart"></canvas></div>
+        </div>
+        <div class="chart-card" style="grid-column: 1 / -1;">
+            <h3>Novos Registros por Nacionalidade e Mês (top 5)</h3>
+            <div class="chart-container"><canvas id="novosRegistrosNacChart"></canvas></div>
         </div>
         <div class="chart-card">
             <h3>Faixas Etárias — Idosos (60+)</h3>
@@ -2011,19 +2068,21 @@ function renderCharts(data) {
         }
     });
 
-    const mesesLabels = Object.keys(data.evolucaoMensal).map(mes => {
+    const mesesNomes = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    const mesKeyParaLabel = (mes) => {
         const [ano, m] = mes.split('-');
-        const mesesNomes = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
         return mesesNomes[parseInt(m) - 1] + '/' + ano.slice(2);
-    });
-    const valoresEvolucao = Object.values(data.evolucaoMensal);
+    };
+
+    const mesesLabels = Object.keys(data.novosRegistrosMensal).map(mesKeyParaLabel);
+    const valoresEvolucao = Object.values(data.novosRegistrosMensal);
 
     charts.evolucao = new Chart(document.getElementById('evolucaoChart'), {
         type: 'line',
         data: {
             labels: mesesLabels,
             datasets: [{
-                label: 'Pessoas atendidas',
+                label: 'Novos registros (1ª vez)',
                 data: valoresEvolucao,
                 borderColor: '#FFD700',
                 backgroundColor: 'rgba(255, 215, 0, 0.1)',
@@ -2051,6 +2110,38 @@ function renderCharts(data) {
                     font: { weight: 'bold', size: 11 },
                     formatter: (value) => value > 0 ? value : ''
                 }
+            },
+            scales: {
+                y: { beginAtZero: true, grace: '15%', grid: { color: '#f1f5f9' } },
+                x: { grid: { display: false } }
+            }
+        }
+    });
+
+    // ── Gráfico: Novos Registros por Nacionalidade e Mês ──
+    const paletaNac = ['#00704a', '#f59e0b', '#2563a8', '#c53030', '#7fb83e', '#805ad5'];
+    const nacionalidadesRegistro = Object.keys(data.novosRegistrosPorNacionalidadeMes);
+    charts.novosRegistrosNac = new Chart(document.getElementById('novosRegistrosNacChart'), {
+        type: 'line',
+        data: {
+            labels: mesesLabels,
+            datasets: nacionalidadesRegistro.map((nac, i) => ({
+                label: nac,
+                data: Object.values(data.novosRegistrosPorNacionalidadeMes[nac]),
+                borderColor: paletaNac[i % paletaNac.length],
+                backgroundColor: paletaNac[i % paletaNac.length],
+                fill: false,
+                tension: 0.3,
+                borderWidth: 2.5,
+                pointRadius: 4,
+            }))
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: { padding: { top: 16 } },
+            plugins: {
+                legend: { display: true, position: 'bottom' },
             },
             scales: {
                 y: { beginAtZero: true, grace: '15%', grid: { color: '#f1f5f9' } },
